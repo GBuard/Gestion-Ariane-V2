@@ -6,6 +6,7 @@ import { Seance } from "../models/Seance.js";
 import { Salle } from "../models/Salle.js";
 import { User } from "../models/User.js";
 import { inscriptionPublic } from "../utils/inscriptionPublic.js";
+import { beneficiairePublic } from "../utils/beneficiairePublic.js";
 import { seancePublic } from "../utils/seancePublic.js";
 import { mergeInscriptionsForSeance } from "../utils/seanceInscriptionsMerge.js";
 
@@ -97,6 +98,10 @@ export async function listInscriptions(req, res) {
     res.json({ inscriptions: list.map((x) => inscriptionPublic(x)) });
 }
 
+/**
+ * Historique / positionnements d’un bénéficiaire sur les ateliers (passés + à venir).
+ * Les inscriptions « toute la formation » sont déroulées en créneaux concrets.
+ */
 export async function listByBeneficiaire(req, res) {
     const { beneficiaireId } = req.params;
     if (!mongoose.isValidObjectId(beneficiaireId)) {
@@ -104,7 +109,7 @@ export async function listByBeneficiaire(req, res) {
     }
 
     const b = await Beneficiaire.findById(beneficiaireId);
-    if (!b || b.isArchived) {
+    if (!b) {
         return res.status(404).json({ message: "Bénéficiaire introuvable" });
     }
 
@@ -116,10 +121,106 @@ export async function listByBeneficiaire(req, res) {
         return res.status(403).json({ message: "Accès refusé" });
     }
 
-    const list = await Inscription.find({ beneficiaireId }).sort({
-        createdAt: -1,
+    const inscriptions = await Inscription.find({ beneficiaireId }).lean();
+    if (!inscriptions.length) {
+        return res.json({
+            beneficiaire: beneficiairePublic(b),
+            placements: [],
+            upcoming: [],
+            past: [],
+        });
+    }
+
+    const formationIds = [
+        ...new Set(inscriptions.map((i) => i.formationId.toString())),
+    ];
+
+    const [formations, seances] = await Promise.all([
+        Formation.find({ _id: { $in: formationIds } })
+            .select("title color")
+            .lean(),
+        Seance.find({ formationId: { $in: formationIds } })
+            .sort({ startDate: 1 })
+            .lean(),
+    ]);
+
+    const formationMap = new Map(
+        formations.map((f) => [f._id.toString(), f]),
+    );
+    const salleIds = [
+        ...new Set(
+            seances
+                .map((s) => s.salleId?.toString?.())
+                .filter(Boolean),
+        ),
+    ];
+    const salles = salleIds.length
+        ? await Salle.find({ _id: { $in: salleIds } })
+              .select("name")
+              .lean()
+        : [];
+    const salleMap = new Map(salles.map((s) => [s._id.toString(), s]));
+
+    const now = new Date();
+    const placements = [];
+
+    for (const seance of seances) {
+        const sid = seance._id.toString();
+        const fid = seance.formationId.toString();
+        const relevant = inscriptions.filter(
+            (row) =>
+                row.formationId.toString() === fid &&
+                (row.seanceId == null || row.seanceId.toString() === sid),
+        );
+        if (!relevant.length) continue;
+
+        const merged = mergeInscriptionsForSeance(relevant, sid);
+        const ins = merged[0];
+        if (!ins || ins.status === "annule") continue;
+
+        const formation = formationMap.get(fid);
+        const salle = salleMap.get(seance.salleId?.toString?.());
+        const isPast = seance.endDate < now;
+
+        placements.push({
+            inscriptionId: ins._id.toString(),
+            scope: ins.seanceId == null ? "formation" : "seance",
+            formationId: fid,
+            formationTitle: formation?.title || "",
+            formationColor: formation?.color || "#3B82F6",
+            seanceId: sid,
+            startDate: seance.startDate?.toISOString?.() ?? seance.startDate,
+            endDate: seance.endDate?.toISOString?.() ?? seance.endDate,
+            salleName: salle?.name || "",
+            status: ins.status,
+            message: ins.message ?? "",
+            isPast,
+            seanceArchived: Boolean(seance.isArchived),
+            trainerAbsent: Boolean(seance.trainerAbsent),
+        });
+    }
+
+    placements.sort((a, b) => {
+        const da = new Date(a.startDate).getTime();
+        const db = new Date(b.startDate).getTime();
+        return db - da;
     });
-    res.json({ inscriptions: list.map((x) => inscriptionPublic(x)) });
+
+    const upcoming = placements
+        .filter((p) => !p.isPast && !p.seanceArchived)
+        .sort(
+            (a, b) =>
+                new Date(a.startDate).getTime() -
+                new Date(b.startDate).getTime(),
+        );
+    const past = placements.filter((p) => p.isPast || p.seanceArchived);
+
+    res.json({
+        beneficiaire: beneficiairePublic(b),
+        placements,
+        upcoming,
+        past,
+    });
 }
 
 export async function listBySeance(req, res) {

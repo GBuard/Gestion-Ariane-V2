@@ -3,10 +3,23 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Archive, Mail, Pencil, Phone, Plus, Search } from "lucide-react";
+import {
+    Archive,
+    CalendarDays,
+    History,
+    Mail,
+    MapPin,
+    Pencil,
+    Phone,
+    Plus,
+    Search,
+} from "lucide-react";
+import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
 import { isAdmin } from "../utils/roles.js";
+import { formatSeanceSlot } from "../utils/formatSeanceSlot.js";
 import { beneficiairesApi } from "../api/beneficiairesApi.js";
+import { inscriptionsApi } from "../api/inscriptionsApi.js";
 import { usersApi } from "../api/usersApi.js";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,6 +27,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Separator } from "@/components/ui/separator";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
     Card,
@@ -45,6 +59,28 @@ import {
     DialogHeader,
     DialogTitle,
 } from "@/components/ui/dialog";
+import {
+    Sheet,
+    SheetContent,
+    SheetDescription,
+    SheetHeader,
+    SheetTitle,
+} from "@/components/ui/sheet";
+
+const STATUS_LABELS = {
+    inscrit: "Inscrit",
+    present: "Présent(e)",
+    absent_excused: "Excusé(e)",
+    absent: "Absent(e)",
+    annule: "Annulé",
+};
+
+function statusBadgeVariant(status) {
+    if (status === "present") return "default";
+    if (status === "absent_excused") return "secondary";
+    if (status === "absent" || status === "annule") return "destructive";
+    return "outline";
+}
 
 const formSchema = z.object({
     firstName: z.string().min(1, "Requis"),
@@ -72,6 +108,7 @@ export default function Beneficiaires() {
     const canManage = admin || user?.role === "referent";
     const qc = useQueryClient();
     const [editing, setEditing] = useState(null);
+    const [historyBenef, setHistoryBenef] = useState(null);
     const [listQ, setListQ] = useState("");
     const [debouncedQ, setDebouncedQ] = useState("");
     const [referentFilter, setReferentFilter] = useState("all");
@@ -110,6 +147,21 @@ export default function Beneficiaires() {
             return d.users;
         },
         enabled: admin,
+    });
+
+    const {
+        data: historyData,
+        isLoading: historyLoading,
+        isError: historyError,
+    } = useQuery({
+        queryKey: ["inscriptions", "beneficiaire", historyBenef?.id],
+        queryFn: async () => {
+            const { data: d } = await inscriptionsApi.listByBeneficiaire(
+                historyBenef.id,
+            );
+            return d;
+        },
+        enabled: Boolean(historyBenef?.id),
     });
 
     const referents = useMemo(
@@ -342,8 +394,8 @@ export default function Beneficiaires() {
                                     <TableHead>Référent</TableHead>
                                 ) : null}
                                 <TableHead>Statut</TableHead>
-                                {admin ? (
-                                    <TableHead className="w-24 pr-4 text-right">
+                                {canManage ? (
+                                    <TableHead className="w-28 pr-4 text-right">
                                         Actions
                                     </TableHead>
                                 ) : null}
@@ -414,41 +466,56 @@ export default function Beneficiaires() {
                                                 </Badge>
                                             )}
                                         </TableCell>
-                                        {admin ? (
+                                        {canManage ? (
                                             <TableCell className="pr-4 text-right">
                                                 <div className="inline-flex items-center gap-0.5">
                                                     <Button
                                                         type="button"
                                                         variant="ghost"
                                                         size="icon-sm"
-                                                        aria-label="Modifier"
+                                                        aria-label="Historique des ateliers"
                                                         onClick={() =>
-                                                            openEdit(b)
+                                                            setHistoryBenef(b)
                                                         }
                                                     >
-                                                        <Pencil />
+                                                        <History />
                                                     </Button>
-                                                    {!b.isArchived ? (
-                                                        <Button
-                                                            type="button"
-                                                            variant="ghost"
-                                                            size="icon-sm"
-                                                            className="text-destructive hover:text-destructive"
-                                                            aria-label="Archiver"
-                                                            onClick={() => {
-                                                                if (
-                                                                    confirm(
-                                                                        "Archiver ce bénéficiaire ?",
-                                                                    )
-                                                                ) {
-                                                                    archiveMut.mutate(
-                                                                        b.id,
-                                                                    );
+                                                    {admin ? (
+                                                        <>
+                                                            <Button
+                                                                type="button"
+                                                                variant="ghost"
+                                                                size="icon-sm"
+                                                                aria-label="Modifier"
+                                                                onClick={() =>
+                                                                    openEdit(b)
                                                                 }
-                                                            }}
-                                                        >
-                                                            <Archive />
-                                                        </Button>
+                                                            >
+                                                                <Pencil />
+                                                            </Button>
+                                                            {!b.isArchived ? (
+                                                                <Button
+                                                                    type="button"
+                                                                    variant="ghost"
+                                                                    size="icon-sm"
+                                                                    className="text-destructive hover:text-destructive"
+                                                                    aria-label="Archiver"
+                                                                    onClick={() => {
+                                                                        if (
+                                                                            confirm(
+                                                                                "Archiver ce bénéficiaire ?",
+                                                                            )
+                                                                        ) {
+                                                                            archiveMut.mutate(
+                                                                                b.id,
+                                                                            );
+                                                                        }
+                                                                    }}
+                                                                >
+                                                                    <Archive />
+                                                                </Button>
+                                                            ) : null}
+                                                        </>
                                                     ) : null}
                                                 </div>
                                             </TableCell>
@@ -594,6 +661,156 @@ export default function Beneficiaires() {
                     </form>
                 </DialogContent>
             </Dialog>
+
+            <Sheet
+                open={Boolean(historyBenef)}
+                onOpenChange={(open) => {
+                    if (!open) setHistoryBenef(null);
+                }}
+            >
+                <SheetContent
+                    side="right"
+                    className="w-full overflow-y-auto sm:max-w-lg"
+                >
+                    <SheetHeader>
+                        <SheetTitle>
+                            Ateliers de{" "}
+                            {historyBenef
+                                ? `${historyBenef.firstName} ${historyBenef.lastName}`
+                                : "…"}
+                        </SheetTitle>
+                        <SheetDescription>
+                            Positionnements à venir et historique des créneaux
+                            déjà suivis.
+                        </SheetDescription>
+                    </SheetHeader>
+
+                    <div className="space-y-6 px-4 pb-6">
+                        {historyLoading ? (
+                            <p className="text-sm text-muted-foreground">
+                                Chargement…
+                            </p>
+                        ) : null}
+                        {historyError ? (
+                            <p className="text-sm text-destructive">
+                                Impossible de charger l’historique.
+                            </p>
+                        ) : null}
+
+                        {!historyLoading && !historyError && historyData ? (
+                            <>
+                                <section className="space-y-3">
+                                    <div className="flex items-center gap-2">
+                                        <CalendarDays className="size-4 text-muted-foreground" />
+                                        <h3 className="text-sm font-medium">
+                                            À venir (
+                                            {historyData.upcoming?.length ?? 0})
+                                        </h3>
+                                    </div>
+                                    {(historyData.upcoming || []).length ? (
+                                        <ul className="space-y-2">
+                                            {historyData.upcoming.map((p) => (
+                                                <PlacementCard
+                                                    key={`${p.seanceId}-${p.inscriptionId}`}
+                                                    placement={p}
+                                                />
+                                            ))}
+                                        </ul>
+                                    ) : (
+                                        <p className="text-sm text-muted-foreground">
+                                            Aucun atelier à venir.
+                                        </p>
+                                    )}
+                                </section>
+
+                                <Separator />
+
+                                <section className="space-y-3">
+                                    <div className="flex items-center gap-2">
+                                        <History className="size-4 text-muted-foreground" />
+                                        <h3 className="text-sm font-medium">
+                                            Historique (
+                                            {historyData.past?.length ?? 0})
+                                        </h3>
+                                    </div>
+                                    {(historyData.past || []).length ? (
+                                        <ul className="space-y-2">
+                                            {historyData.past.map((p) => (
+                                                <PlacementCard
+                                                    key={`${p.seanceId}-${p.inscriptionId}`}
+                                                    placement={p}
+                                                />
+                                            ))}
+                                        </ul>
+                                    ) : (
+                                        <p className="text-sm text-muted-foreground">
+                                            Aucun atelier passé.
+                                        </p>
+                                    )}
+                                </section>
+                            </>
+                        ) : null}
+                    </div>
+                </SheetContent>
+            </Sheet>
         </div>
+    );
+}
+
+function PlacementCard({ placement: p }) {
+    return (
+        <li className="rounded-lg border bg-card p-3 text-sm">
+            <div className="flex items-start gap-2">
+                <span
+                    className="mt-1 size-2.5 shrink-0 rounded-full ring-1 ring-black/10"
+                    style={{ backgroundColor: p.formationColor || "#3B82F6" }}
+                    aria-hidden
+                />
+                <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <p className="font-medium leading-snug">
+                            {p.formationTitle || "Formation"}
+                        </p>
+                        <Badge variant={statusBadgeVariant(p.status)}>
+                            {STATUS_LABELS[p.status] || p.status}
+                        </Badge>
+                        {p.scope === "formation" ? (
+                            <Badge variant="outline" className="font-normal">
+                                Toute la formation
+                            </Badge>
+                        ) : null}
+                        {p.trainerAbsent ? (
+                            <Badge variant="secondary">Formateur absent</Badge>
+                        ) : null}
+                    </div>
+                    <p className="text-muted-foreground">
+                        {formatSeanceSlot(p.startDate, p.endDate)}
+                    </p>
+                    {p.salleName ? (
+                        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                            <MapPin className="size-3.5" />
+                            {p.salleName}
+                        </p>
+                    ) : null}
+                    {p.message ? (
+                        <p className="text-xs text-muted-foreground whitespace-pre-wrap">
+                            {p.message}
+                        </p>
+                    ) : null}
+                    {p.seanceId ? (
+                        <Button
+                            asChild
+                            type="button"
+                            variant="link"
+                            className="h-auto px-0 text-xs"
+                        >
+                            <Link to={`/seances/${p.seanceId}`}>
+                                Voir la séance
+                            </Link>
+                        </Button>
+                    ) : null}
+                </div>
+            </div>
+        </li>
     );
 }
