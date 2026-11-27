@@ -8,6 +8,7 @@ import {
     Check,
     ChevronsUpDown,
     FileText,
+    Pencil,
     Trash2,
     UserPlus,
 } from "lucide-react";
@@ -17,6 +18,7 @@ import { formatSeanceSlot } from "../utils/formatSeanceSlot.js";
 import { inscriptionsApi } from "../api/inscriptionsApi.js";
 import { beneficiairesApi } from "../api/beneficiairesApi.js";
 import { seancesApi } from "../api/seancesApi.js";
+import { sallesApi } from "../api/sallesApi.js";
 import { usersApi } from "../api/usersApi.js";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -51,6 +53,14 @@ import {
     SheetTitle,
 } from "@/components/ui/sheet";
 import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from "@/components/ui/dialog";
+import {
     Popover,
     PopoverContent,
     PopoverTrigger,
@@ -75,6 +85,53 @@ const STATUS_LABELS = {
 };
 
 const PRESENCE_VALUES = new Set(["present", "absent_excused", "absent"]);
+
+const EXCEPTION_TYPE_LABELS = {
+    normal: "Atelier normal",
+    exception: "Exception",
+    indisponible: "Indisponible",
+};
+
+function toLocalInput(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+const slotEditSchema = z
+    .object({
+        salleId: z.string().min(1, "Salle requise"),
+        startDate: z.string().min(1, "Début requis"),
+        endDate: z.string().min(1, "Fin requis"),
+        exceptionType: z.enum(["normal", "exception", "indisponible"]),
+        exceptionLabel: z.string().max(120),
+        color: z.string(),
+        notes: z.string(),
+    })
+    .superRefine((data, ctx) => {
+        if (data.color && data.color.trim()) {
+            const c = data.color.trim();
+            if (!/^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$/.test(c)) {
+                ctx.addIssue({
+                    code: z.ZodIssueCode.custom,
+                    path: ["color"],
+                    message: "Format #RGB ou #RRGGBB",
+                });
+            }
+        }
+        if (
+            data.exceptionType !== "normal" &&
+            !data.exceptionLabel?.trim()
+        ) {
+            ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ["exceptionLabel"],
+                message: "Libellé requis pour une exception / indisponibilité",
+            });
+        }
+    });
 
 const benefCreateSchema = z.object({
     firstName: z
@@ -128,6 +185,7 @@ export default function SeanceDetail() {
     const { user } = useAuth();
     const qc = useQueryClient();
     const [sheetOpen, setSheetOpen] = useState(false);
+    const [slotEditOpen, setSlotEditOpen] = useState(false);
     const [pickerOpen, setPickerOpen] = useState(false);
     const [newBenefId, setNewBenefId] = useState("");
     const [benefSearch, setBenefSearch] = useState("");
@@ -160,6 +218,28 @@ export default function SeanceDetail() {
             referentId: "",
         },
     });
+
+    const {
+        register: registerSlot,
+        handleSubmit: handleSubmitSlot,
+        reset: resetSlot,
+        watch: watchSlot,
+        formState: { errors: slotErrors },
+    } = useForm({
+        resolver: zodResolver(slotEditSchema),
+        defaultValues: {
+            salleId: "",
+            startDate: "",
+            endDate: "",
+            exceptionType: "normal",
+            exceptionLabel: "",
+            color: "#3B82F6",
+            notes: "",
+        },
+    });
+
+    const slotExceptionType = watchSlot("exceptionType");
+    const slotColor = watchSlot("color");
 
     useEffect(() => {
         const t = setTimeout(() => setDebouncedBenQ(benefSearch.trim()), 300);
@@ -198,6 +278,20 @@ export default function SeanceDetail() {
         },
         enabled: admin && sheetOpen && showCreateBenef,
     });
+
+    const { data: sallesData } = useQuery({
+        queryKey: ["salles"],
+        queryFn: async () => {
+            const { data: d } = await sallesApi.list();
+            return d.salles;
+        },
+        enabled: admin && slotEditOpen,
+    });
+
+    const activeSalles = useMemo(
+        () => (sallesData || []).filter((s) => !s.isArchived),
+        [sallesData],
+    );
 
     const referents = useMemo(
         () =>
@@ -369,6 +463,15 @@ export default function SeanceDetail() {
         removeMut.mutate({ inscriptionId: row.id });
     };
 
+    const updateSlotMut = useMutation({
+        mutationFn: (body) => seancesApi.update(id, body),
+        onSuccess: () => {
+            invalidate();
+            setSlotEditOpen(false);
+            setBulkMessage("Créneau mis à jour.");
+        },
+    });
+
     const absentMut = useMutation({
         mutationFn: (body) => seancesApi.setTrainerAbsent(id, body),
         onSuccess: (res) => {
@@ -505,6 +608,38 @@ export default function SeanceDetail() {
         }
     };
 
+    const openSlotEdit = () => {
+        if (!data?.seance) return;
+        const s = data.seance;
+        resetSlot({
+            salleId: s.salleId || "",
+            startDate: toLocalInput(s.startDate),
+            endDate: toLocalInput(s.endDate),
+            exceptionType: s.exceptionType || "normal",
+            exceptionLabel: s.exceptionLabel || "",
+            color: s.color || data.formationColor || "#3B82F6",
+            notes: s.notes || "",
+        });
+        updateSlotMut.reset();
+        setSlotEditOpen(true);
+    };
+
+    const onSubmitSlot = (values) => {
+        const colorTrim = values.color?.trim() || "";
+        updateSlotMut.mutate({
+            salleId: values.salleId,
+            startDate: new Date(values.startDate).toISOString(),
+            endDate: new Date(values.endDate).toISOString(),
+            exceptionType: values.exceptionType,
+            exceptionLabel:
+                values.exceptionType === "normal"
+                    ? ""
+                    : values.exceptionLabel.trim(),
+            color: colorTrim || null,
+            notes: values.notes || "",
+        });
+    };
+
     if (isLoading) {
         return <p className="text-muted-foreground">Chargement…</p>;
     }
@@ -535,6 +670,15 @@ export default function SeanceDetail() {
             ? Math.min(100, Math.round((inscritsCount / maxCapacity) * 100))
             : 0;
 
+    const displayColor =
+        seance.color ||
+        (seance.exceptionType === "indisponible"
+            ? "#9CA3AF"
+            : formationColor || "#3B82F6");
+    const displayTitle =
+        (seance.exceptionLabel || "").trim() || formationTitle;
+    const exceptionType = seance.exceptionType || "normal";
+
     return (
         <div className="space-y-6">
             <div className="flex flex-wrap gap-4 text-sm">
@@ -560,15 +704,19 @@ export default function SeanceDetail() {
                                 <span
                                     className="size-3 shrink-0 rounded-full ring-1 ring-black/10"
                                     style={{
-                                        backgroundColor:
-                                            formationColor || "#3B82F6",
+                                        backgroundColor: displayColor,
                                     }}
                                     aria-hidden
                                 />
                                 <CardTitle className="text-xl">
-                                    {formationTitle}
+                                    {displayTitle}
                                 </CardTitle>
                             </div>
+                            {displayTitle !== formationTitle ? (
+                                <p className="text-sm text-muted-foreground">
+                                    Formation : {formationTitle}
+                                </p>
+                            ) : null}
                             <CardDescription className="text-sm text-foreground/80">
                                 {formatSeanceSlot(
                                     seance.startDate,
@@ -584,13 +732,40 @@ export default function SeanceDetail() {
                                     {seance.notes}
                                 </p>
                             ) : null}
-                            {seance.trainerAbsent ? (
-                                <Badge variant="secondary">
-                                    Formateur absent
-                                </Badge>
-                            ) : null}
+                            <div className="flex flex-wrap gap-2">
+                                {seance.trainerAbsent ? (
+                                    <Badge variant="secondary">
+                                        Formateur absent
+                                    </Badge>
+                                ) : null}
+                                {exceptionType !== "normal" ? (
+                                    <Badge
+                                        variant={
+                                            exceptionType === "indisponible"
+                                                ? "secondary"
+                                                : "outline"
+                                        }
+                                    >
+                                        {EXCEPTION_TYPE_LABELS[exceptionType] ||
+                                            exceptionType}
+                                        {seance.exceptionLabel
+                                            ? ` · ${seance.exceptionLabel}`
+                                            : ""}
+                                    </Badge>
+                                ) : null}
+                            </div>
                         </div>
                         <div className="flex flex-wrap gap-2 shrink-0">
+                            {admin && !seance.isArchived ? (
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    onClick={openSlotEdit}
+                                >
+                                    <Pencil data-icon="inline-start" />
+                                    Modifier ce créneau
+                                </Button>
+                            ) : null}
                             <Button
                                 type="button"
                                 variant="outline"
@@ -814,6 +989,170 @@ export default function SeanceDetail() {
                     ) : null}
                 </CardContent>
             </Card>
+
+            <Dialog
+                open={slotEditOpen}
+                onOpenChange={(open) => {
+                    setSlotEditOpen(open);
+                    if (!open) updateSlotMut.reset();
+                }}
+            >
+                <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
+                    <DialogHeader>
+                        <DialogTitle>Modifier ce créneau</DialogTitle>
+                        <DialogDescription>
+                            Exception ponctuelle : la formation et la récurrence
+                            ne sont pas modifiées.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <form
+                        onSubmit={handleSubmitSlot(onSubmitSlot)}
+                        className="space-y-4"
+                    >
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            <div className="space-y-1.5">
+                                <Label htmlFor="slot-start">Début</Label>
+                                <Input
+                                    id="slot-start"
+                                    type="datetime-local"
+                                    {...registerSlot("startDate")}
+                                />
+                                {slotErrors.startDate ? (
+                                    <p className="text-xs text-destructive">
+                                        {slotErrors.startDate.message}
+                                    </p>
+                                ) : null}
+                            </div>
+                            <div className="space-y-1.5">
+                                <Label htmlFor="slot-end">Fin</Label>
+                                <Input
+                                    id="slot-end"
+                                    type="datetime-local"
+                                    {...registerSlot("endDate")}
+                                />
+                                {slotErrors.endDate ? (
+                                    <p className="text-xs text-destructive">
+                                        {slotErrors.endDate.message}
+                                    </p>
+                                ) : null}
+                            </div>
+                            <div className="space-y-1.5 sm:col-span-2">
+                                <Label htmlFor="slot-salle">Salle</Label>
+                                <select
+                                    id="slot-salle"
+                                    className="flex h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm"
+                                    {...registerSlot("salleId")}
+                                >
+                                    <option value="">— Choisir —</option>
+                                    {activeSalles.map((s) => (
+                                        <option key={s.id} value={s.id}>
+                                            {s.name} ({s.capacity} pl.)
+                                        </option>
+                                    ))}
+                                    {seance.salleId &&
+                                    !activeSalles.some(
+                                        (s) => s.id === seance.salleId,
+                                    ) ? (
+                                        <option value={seance.salleId}>
+                                            {salleName || seance.salleId}
+                                        </option>
+                                    ) : null}
+                                </select>
+                                {slotErrors.salleId ? (
+                                    <p className="text-xs text-destructive">
+                                        {slotErrors.salleId.message}
+                                    </p>
+                                ) : null}
+                            </div>
+                            <div className="space-y-1.5 sm:col-span-2">
+                                <Label htmlFor="slot-type">Type</Label>
+                                <select
+                                    id="slot-type"
+                                    className="flex h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm"
+                                    {...registerSlot("exceptionType")}
+                                >
+                                    <option value="normal">
+                                        Atelier normal
+                                    </option>
+                                    <option value="exception">Exception</option>
+                                    <option value="indisponible">
+                                        Indisponible
+                                    </option>
+                                </select>
+                            </div>
+                            {slotExceptionType !== "normal" ? (
+                                <div className="space-y-1.5 sm:col-span-2">
+                                    <Label htmlFor="slot-label">
+                                        Libellé d’exception
+                                    </Label>
+                                    <Input
+                                        id="slot-label"
+                                        placeholder="Ex. Réunion, Travaux, Atelier exceptionnel…"
+                                        {...registerSlot("exceptionLabel")}
+                                    />
+                                    {slotErrors.exceptionLabel ? (
+                                        <p className="text-xs text-destructive">
+                                            {slotErrors.exceptionLabel.message}
+                                        </p>
+                                    ) : null}
+                                </div>
+                            ) : null}
+                            <div className="space-y-1.5 sm:col-span-2">
+                                <Label htmlFor="slot-color">
+                                    Couleur (cette occurrence)
+                                </Label>
+                                <div className="flex items-center gap-3">
+                                    <Input
+                                        id="slot-color"
+                                        type="color"
+                                        className="h-9 w-14 cursor-pointer p-1"
+                                        {...registerSlot("color")}
+                                    />
+                                    <span className="font-mono text-xs text-muted-foreground">
+                                        {slotColor || "#3B82F6"}
+                                    </span>
+                                </div>
+                                {slotErrors.color ? (
+                                    <p className="text-xs text-destructive">
+                                        {slotErrors.color.message}
+                                    </p>
+                                ) : null}
+                            </div>
+                            <div className="space-y-1.5 sm:col-span-2">
+                                <Label htmlFor="slot-notes">Notes</Label>
+                                <Textarea
+                                    id="slot-notes"
+                                    rows={3}
+                                    {...registerSlot("notes")}
+                                />
+                            </div>
+                        </div>
+
+                        {updateSlotMut.isError ? (
+                            <p className="text-sm text-destructive">
+                                {updateSlotMut.error?.response?.data?.message ||
+                                    "Impossible d’enregistrer le créneau."}
+                            </p>
+                        ) : null}
+
+                        <DialogFooter className="px-0 sm:-mx-0 sm:mb-0">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => setSlotEditOpen(false)}
+                            >
+                                Annuler
+                            </Button>
+                            <Button
+                                type="submit"
+                                disabled={updateSlotMut.isPending}
+                            >
+                                Enregistrer
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                </DialogContent>
+            </Dialog>
 
             <Sheet open={sheetOpen} onOpenChange={resetSheet}>
                 <SheetContent

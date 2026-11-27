@@ -12,6 +12,7 @@ import {
     setTrainerAbsent,
 } from "../controllers/seancesController.js";
 import { SALLE_AGENCES } from "../models/Salle.js";
+import { SEANCE_EXCEPTION_TYPES } from "../models/Seance.js";
 import { requireAuth } from "../middlewares/authMiddleware.js";
 import { requireRole } from "../middlewares/roleMiddleware.js";
 import { validateRequest } from "../middlewares/validateRequest.js";
@@ -135,6 +136,12 @@ router.put(
             .withMessage("Capacité invalide"),
         body("notes").optional().isString(),
         body("isArchived").optional().isBoolean(),
+        body("exceptionType").optional().isIn(SEANCE_EXCEPTION_TYPES),
+        body("exceptionLabel")
+            .optional({ nullable: true })
+            .isString()
+            .isLength({ max: 120 }),
+        body("color").optional({ nullable: true }).isString(),
     ],
     validateRequest,
     asyncHandler(updateSeance),

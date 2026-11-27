@@ -2,13 +2,16 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import mongoose from "mongoose";
-import { Seance } from "../models/Seance.js";
+import { Seance, SEANCE_EXCEPTION_TYPES } from "../models/Seance.js";
 import { Formation } from "../models/Formation.js";
 import { Salle } from "../models/Salle.js";
 import { Inscription } from "../models/Inscription.js";
 import { Beneficiaire } from "../models/Beneficiaire.js";
 import { User } from "../models/User.js";
-import { seancePublic } from "../utils/seancePublic.js";
+import {
+    normalizeSeanceColorInput,
+    seancePublic,
+} from "../utils/seancePublic.js";
 import { mergeInscriptionsForSeance } from "../utils/seanceInscriptionsMerge.js";
 import { assertSeanceParisSchedule } from "../utils/seanceScheduleParis.js";
 import { assertNoRoomOverlap } from "../utils/seanceRoomOverlap.js";
@@ -408,6 +411,9 @@ export async function updateSeance(req, res) {
         capacity,
         notes,
         isArchived,
+        exceptionType,
+        exceptionLabel,
+        color,
     } = req.body;
 
     let nextFormationId = x.formationId;
@@ -448,6 +454,23 @@ export async function updateSeance(req, res) {
     }
     if (notes !== undefined) x.notes = String(notes);
     if (isArchived !== undefined) x.isArchived = Boolean(isArchived);
+
+    if (exceptionType !== undefined) {
+        const t = String(exceptionType);
+        if (!SEANCE_EXCEPTION_TYPES.includes(t)) {
+            return res.status(400).json({
+                message:
+                    "Type d’exception invalide (normal, exception, indisponible)",
+            });
+        }
+        x.exceptionType = t;
+    }
+    if (exceptionLabel !== undefined) {
+        x.exceptionLabel = String(exceptionLabel).trim().slice(0, 120);
+    }
+    if (color !== undefined) {
+        x.color = normalizeSeanceColorInput(color, { allowEmpty: true });
+    }
 
     await x.save();
     const fresh = await Seance.findById(x._id);
@@ -705,6 +728,9 @@ export async function listCalendarEvents(req, res) {
                 notes: 1,
                 capacity: 1,
                 trainerAbsent: 1,
+                exceptionType: 1,
+                exceptionLabel: 1,
+                color: 1,
                 formationTitle: "$formation.title",
                 formationColor: {
                     $ifNull: ["$formation.color", "#3B82F6"],
@@ -721,24 +747,39 @@ export async function listCalendarEvents(req, res) {
 
     const rows = await Seance.aggregate(pipeline);
 
-    const events = rows.map((r) => ({
-        id: r._id.toString(),
-        startDate: r.startDate.toISOString(),
-        endDate: r.endDate.toISOString(),
-        formationId: r.formationId.toString(),
-        formationTitle: r.formationTitle,
-        formationColor: r.formationColor,
-        maxCapacity:
-            r.maxCapacity != null && r.maxCapacity !== undefined
-                ? r.maxCapacity
-                : null,
-        salleId: r.salleId.toString(),
-        salleName: r.salleName || "",
-        agence: r.salleAgence || "jean_moulin",
-        notes: r.notes || "",
-        inscriptionCount: r.inscriptionCount,
-        trainerAbsent: Boolean(r.trainerAbsent),
-    }));
+    const events = rows.map((r) => {
+        const exceptionType = r.exceptionType || "normal";
+        const exceptionLabel = (r.exceptionLabel || "").trim();
+        const displayTitle = exceptionLabel || r.formationTitle;
+        const displayColor =
+            r.color ||
+            (exceptionType === "indisponible"
+                ? "#9CA3AF"
+                : r.formationColor || "#3B82F6");
+        return {
+            id: r._id.toString(),
+            startDate: r.startDate.toISOString(),
+            endDate: r.endDate.toISOString(),
+            formationId: r.formationId.toString(),
+            formationTitle: r.formationTitle,
+            formationColor: r.formationColor,
+            displayTitle,
+            displayColor,
+            exceptionType,
+            exceptionLabel,
+            color: r.color || null,
+            maxCapacity:
+                r.maxCapacity != null && r.maxCapacity !== undefined
+                    ? r.maxCapacity
+                    : null,
+            salleId: r.salleId.toString(),
+            salleName: r.salleName || "",
+            agence: r.salleAgence || "jean_moulin",
+            notes: r.notes || "",
+            inscriptionCount: r.inscriptionCount,
+            trainerAbsent: Boolean(r.trainerAbsent),
+        };
+    });
 
     res.json({ events });
 }

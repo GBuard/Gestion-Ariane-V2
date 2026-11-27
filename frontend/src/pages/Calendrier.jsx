@@ -88,23 +88,37 @@ export default function Calendrier() {
         () =>
             (data || []).map((e) => {
                 const absent = Boolean(e.trainerAbsent);
+                const exceptionType = e.exceptionType || "normal";
+                const displayTitle =
+                    e.displayTitle ||
+                    e.exceptionLabel ||
+                    e.formationTitle;
                 const color = absent
                     ? "#9CA3AF"
-                    : e.formationColor || "#3B82F6";
+                    : e.displayColor ||
+                      e.color ||
+                      (exceptionType === "indisponible"
+                          ? "#9CA3AF"
+                          : e.formationColor || "#3B82F6");
                 return {
                     id: e.id,
-                    title: e.formationTitle,
+                    title: displayTitle,
                     start: e.startDate,
                     end: e.endDate,
                     backgroundColor: color,
                     borderColor: color,
                     classNames: [
                         "fc-event-ariane",
-                        absent ? "fc-event-trainer-absent" : "",
+                        absent || exceptionType === "indisponible"
+                            ? "fc-event-trainer-absent"
+                            : "",
                     ].filter(Boolean),
                     extendedProps: {
                         formationTitle: e.formationTitle,
+                        displayTitle,
                         formationColor: e.formationColor || "#3B82F6",
+                        exceptionType,
+                        exceptionLabel: e.exceptionLabel || "",
                         salleName: e.salleName || "",
                         count: e.inscriptionCount ?? 0,
                         max: e.maxCapacity,
@@ -132,10 +146,13 @@ export default function Calendrier() {
         const p = event.extendedProps || {};
         setSelected({
             id: event.id,
-            title: p.formationTitle || event.title,
+            title: p.displayTitle || p.formationTitle || event.title,
+            formationTitle: p.formationTitle || "",
             color: p.trainerAbsent
                 ? "#9CA3AF"
-                : p.formationColor || "#3B82F6",
+                : event.backgroundColor || p.formationColor || "#3B82F6",
+            exceptionType: p.exceptionType || "normal",
+            exceptionLabel: p.exceptionLabel || "",
             salleName: p.salleName || "",
             count: p.count ?? 0,
             max: p.max,
@@ -312,7 +329,9 @@ export default function Calendrier() {
                                     ].join(" ")}
                                 >
                                     <div className="truncate text-[11px] font-semibold">
-                                        {p.formationTitle || arg.event.title}
+                                        {p.displayTitle ||
+                                            p.formationTitle ||
+                                            arg.event.title}
                                     </div>
                                     {p.salleName ? (
                                         <span className="inline-flex w-fit max-w-full truncate rounded bg-black/15 px-1 py-px text-[9px] font-medium">
@@ -377,11 +396,40 @@ export default function Calendrier() {
                             </SheetHeader>
 
                             <div className="space-y-4 px-4 pb-2">
-                                {selected.trainerAbsent ? (
-                                    <Badge variant="secondary">
-                                        Formateur absent
-                                    </Badge>
-                                ) : null}
+                                <div className="flex flex-wrap gap-2">
+                                    {selected.trainerAbsent ? (
+                                        <Badge variant="secondary">
+                                            Formateur absent
+                                        </Badge>
+                                    ) : null}
+                                    {selected.exceptionType === "exception" ? (
+                                        <Badge variant="outline">
+                                            Exception
+                                            {selected.exceptionLabel
+                                                ? ` · ${selected.exceptionLabel}`
+                                                : ""}
+                                        </Badge>
+                                    ) : null}
+                                    {selected.exceptionType ===
+                                    "indisponible" ? (
+                                        <Badge variant="secondary">
+                                            Indisponible
+                                            {selected.exceptionLabel
+                                                ? ` · ${selected.exceptionLabel}`
+                                                : ""}
+                                        </Badge>
+                                    ) : null}
+                                    {selected.formationTitle &&
+                                    selected.title !==
+                                        selected.formationTitle ? (
+                                        <Badge
+                                            variant="outline"
+                                            className="font-normal"
+                                        >
+                                            Formation : {selected.formationTitle}
+                                        </Badge>
+                                    ) : null}
+                                </div>
 
                                 <div className="space-y-2 text-sm">
                                     <div className="flex items-center gap-2 text-muted-foreground">
