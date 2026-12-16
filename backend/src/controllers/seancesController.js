@@ -163,10 +163,7 @@ export async function listSeances(req, res) {
                       ),
                   },
                   status: { $ne: "annule" },
-                  $or: [
-                      { seanceId: { $in: seanceIds } },
-                      { seanceId: null },
-                  ],
+                  $or: [{ seanceId: { $in: seanceIds } }, { seanceId: null }],
               })
                   .select("formationId seanceId beneficiaireId")
                   .lean()
@@ -288,10 +285,13 @@ export async function getSeanceFeuilleEmargement(req, res) {
         ? `${trainer.firstName} ${trainer.lastName}`
         : "—";
 
+    const rowCount = Math.max(bens.length, 1);
+    /* Feuille A4 ~285 mm. Logo plus grand + texte 12px : ~90 mm d’en-tête/pied. */
+    const rowMm = Math.max(5.5, Math.min(11, 175 / rowCount));
     const rows = bens
         .map(
             (b) =>
-                `<tr><td>${escapeHtml(b.lastName)} ${escapeHtml(b.firstName)}</td><td style="height:36px">&nbsp;</td></tr>`,
+                `<tr style="height:${rowMm}mm"><td>${escapeHtml(b.lastName)} ${escapeHtml(b.firstName)}</td><td></td></tr>`,
         )
         .join("");
 
@@ -307,42 +307,83 @@ export async function getSeanceFeuilleEmargement(req, res) {
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
 <title>Feuille d'émargement</title>
 <style>
-  body { font-family: system-ui, sans-serif; margin: 24px; color: #111; }
-  .logo-header { margin: 0 0 16px; max-width: 800px; }
-  .logo-header img { display: block; max-width: 100%; max-height: 72px; width: auto; height: auto; object-fit: contain; }
-  h1 { font-size: 1.25rem; margin: 0 0 8px; color: #1e40af; }
-  .meta { margin: 8px 0 16px; line-height: 1.6; }
-  table { border-collapse: collapse; width: 100%; max-width: 800px; }
-  th, td { border: 1px solid #333; padding: 10px; text-align: left; }
-  th { background: #f3f4f6; }
-  .muted { color: #6b7280; font-size: 0.9rem; }
+  @page { size: A4 portrait; margin: 6mm; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, Arial, sans-serif;
+    color: #111;
+    background: #e5e7eb;
+  }
+  .sheet {
+    width: 198mm;
+    height: 285mm;
+    margin: 0 auto;
+    padding: 3mm 4mm 8mm;
+    background: #fff;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .logo-header { margin: 0 0 2mm; text-align: center; }
+  .logo-header img {
+    display: block;
+    margin: 0 auto;
+    max-height: 32mm;
+    max-width: 100%;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+  }
+  .kicker { margin: 0; font-size: 12px; color: #4b5563; letter-spacing: 0.02em; }
+  h1 { font-size: 16px; line-height: 1.2; margin: 1mm 0 2mm; color: #1e40af; }
+  .meta { margin: 0 0 2mm; font-size: 12px; line-height: 1.35; }
+  .meta span { margin-right: 10px; }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  th, td { border: 1px solid #222; padding: 0 5px; text-align: left; font-size: 12px; vertical-align: middle; }
+  th { background: #f3f4f6; height: 7mm; font-weight: 650; }
+  td:first-child, th:first-child { width: 58%; }
+  .muted { color: #6b7280; }
+  .foot { margin-top: auto; padding-top: 2mm; font-size: 12px; line-height: 1.35; display: flex; }
+  .toolbar { margin: 8px auto; width: 198mm; }
   @media print {
-    .no-print { display: none; }
-    .logo-header img { max-height: 150px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    body { background: #fff; }
+    .no-print { display: none !important; }
+    .sheet {
+      width: auto;
+      height: 285mm;
+      margin: 0;
+      padding: 0;
+      box-shadow: none;
+    }
+    .logo-header img { max-height: 32mm; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    th { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   }
 </style>
 </head>
 <body>
+<p class="toolbar no-print"><button type="button" onclick="window.print()">Imprimer</button> <span class="muted">${bens.length} inscrit(s) — une page A4</span></p>
+<div class="sheet">
 ${logoHtml}
-<p class="muted">DIRE — Feuille d'émargement atelier</p>
+<p class="kicker">DIRE 2 — Feuille d'émargement atelier</p>
 <h1>${escapeHtml(formation.title)}</h1>
 <div class="meta">
-  <div><strong>Lieu :</strong> ${escapeHtml(lieu)}</div>
-  <div><strong>Date :</strong> ${escapeHtml(dateStr)}</div>
-  <div><strong>Horaires :</strong> ${escapeHtml(horaire)}</div>
+  <span><strong>Lieu :</strong> ${escapeHtml(lieu)}</span>
+  <span><strong>Date :</strong> ${escapeHtml(dateStr)}</span>
+  <span><strong>Horaires :</strong> ${escapeHtml(horaire)}</span>
 </div>
 <table>
   <thead><tr><th>NOM — PRÉNOM</th><th>Signature / présence</th></tr></thead>
   <tbody>${
       rows ||
-      `<tr><td colspan="2" class="muted">Aucun bénéficiaire inscrit</td></tr>`
+      `<tr style="height:${rowMm}mm"><td colspan="2" class="muted">Aucun bénéficiaire inscrit</td></tr>`
   }</tbody>
 </table>
-<div class="meta" style="margin-top:24px">
-  <div><strong>Nom prénom formateur :</strong> ${escapeHtml(trainerName)}</div>
-  <div style="margin-top:12px"><strong>Signature formateur :</strong> ___________________________</div>
+<div class="foot">
+  <div style="padding-right: 16px;"><strong>Nom prénom formateur :</strong> ${escapeHtml(trainerName)}</div>
+  <div><strong>Signature formateur :</strong> ___________________________</div>
 </div>
-<p class="no-print"><button type="button" onclick="window.print()">Imprimer</button></p>
+</div>
 </body>
 </html>`;
 
@@ -626,6 +667,7 @@ export async function setTrainerAbsent(req, res) {
 
     res.json({
         seance: seancePublic(fresh),
+        reportBeneficiaires,
         reportedCount,
         skippedAlreadyOnNext,
         nextSeanceId,

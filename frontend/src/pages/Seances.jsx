@@ -70,7 +70,7 @@ function seanceStatus(x) {
         return { label: "Archivée", variant: "outline" };
     }
     if (x.trainerAbsent) {
-        return { label: "Formateur absent", variant: "destructive" };
+        return { label: "Inscriptions bloquées", variant: "destructive" };
     }
     const end = new Date(x.endDate);
     if (!Number.isNaN(end.getTime()) && end.getTime() < Date.now()) {

@@ -341,7 +341,7 @@ export default function Calendrier() {
                                     <div className="mt-auto space-y-0.5">
                                         <div className="text-[9px] opacity-95">
                                             {p.trainerAbsent
-                                                ? "Formateur absent"
+                                                ? "Inscriptions bloquées"
                                                 : `${countLabel(p.count, p.max)} inscrits`}
                                         </div>
                                         {!p.trainerAbsent &&
@@ -399,7 +399,7 @@ export default function Calendrier() {
                                 <div className="flex flex-wrap gap-2">
                                     {selected.trainerAbsent ? (
                                         <Badge variant="secondary">
-                                            Formateur absent
+                                            Inscriptions bloquées
                                         </Badge>
                                     ) : null}
                                     {selected.exceptionType === "exception" ? (

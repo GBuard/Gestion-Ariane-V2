@@ -27,7 +27,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Progress } from "@/components/ui/progress";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Separator } from "@/components/ui/separator";
 import {
     Card,
@@ -186,6 +185,7 @@ export default function SeanceDetail() {
     const qc = useQueryClient();
     const [sheetOpen, setSheetOpen] = useState(false);
     const [slotEditOpen, setSlotEditOpen] = useState(false);
+    const [lockDialogOpen, setLockDialogOpen] = useState(false);
     const [pickerOpen, setPickerOpen] = useState(false);
     const [newBenefId, setNewBenefId] = useState("");
     const [benefSearch, setBenefSearch] = useState("");
@@ -482,11 +482,15 @@ export default function SeanceDetail() {
                 return;
             }
             if (!d.seance?.trainerAbsent) {
-                setAbsentFeedback("Absence formateur annulée.");
+                setAbsentFeedback(
+                    "Inscriptions débloquées. Les reports déjà effectués ne sont pas annulés.",
+                );
                 return;
             }
-            const parts = ["Séance marquée : formateur absent."];
-            if (d.noNextSeance) {
+            const parts = ["Inscriptions bloquées sur cette séance."];
+            if (!d.reportBeneficiaires) {
+                parts.push("Les inscrits restent sur ce créneau.");
+            } else if (d.noNextSeance) {
                 parts.push(
                     "Aucune séance suivante disponible pour le report.",
                 );
@@ -511,39 +515,30 @@ export default function SeanceDetail() {
                 }
             }
             setAbsentFeedback(parts.join(" "));
+            setLockDialogOpen(false);
         },
     });
 
-    const handleToggleTrainerAbsent = (checked) => {
+    const unlockInscriptions = () => {
         setAbsentFeedback(null);
-        if (!data?.seance) return;
-
-        if (!checked) {
-            if (
-                !confirm(
-                    "Retirer le marquage « formateur absent » pour cette séance ? Les reports déjà effectués ne seront pas annulés.",
-                )
-            ) {
-                return;
-            }
-            absentMut.mutate({
-                trainerAbsent: false,
-                reportBeneficiaires: false,
-            });
+        if (
+            !confirm(
+                "Débloquer les inscriptions sur cette séance ? Les reports déjà effectués ne seront pas annulés.",
+            )
+        ) {
             return;
         }
+        absentMut.mutate({
+            trainerAbsent: false,
+            reportBeneficiaires: false,
+        });
+    };
 
-        const n = data.inscriptions?.length ?? 0;
-        const ok = confirm(
-            n > 0
-                ? `Marquer cette séance comme « formateur absent » (grisée au calendrier) et reporter les inscrits de ce créneau vers la prochaine séance de la formation ?\n\n${n} personne(s) visible(s) sur cette séance.`
-                : "Marquer cette séance comme « formateur absent » (grisée au calendrier) ?",
-        );
-        if (!ok) return;
-
+    const lockInscriptions = (reportBeneficiaires) => {
+        setAbsentFeedback(null);
         absentMut.mutate({
             trainerAbsent: true,
-            reportBeneficiaires: true,
+            reportBeneficiaires,
         });
     };
 
@@ -735,7 +730,7 @@ export default function SeanceDetail() {
                             <div className="flex flex-wrap gap-2">
                                 {seance.trainerAbsent ? (
                                     <Badge variant="secondary">
-                                        Formateur absent
+                                        Inscriptions bloquées
                                     </Badge>
                                 ) : null}
                                 {exceptionType !== "normal" ? (
@@ -808,16 +803,25 @@ export default function SeanceDetail() {
                             ) : null}
                         </div>
                         {canMarkTrainerAbsent ? (
-                            <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
-                                <Checkbox
-                                    checked={Boolean(seance.trainerAbsent)}
+                            seance.trainerAbsent ? (
+                                <Button
+                                    type="button"
+                                    variant="outline"
                                     disabled={absentMut.isPending}
-                                    onCheckedChange={(v) =>
-                                        handleToggleTrainerAbsent(v === true)
-                                    }
-                                />
-                                Formateur absent
-                            </label>
+                                    onClick={unlockInscriptions}
+                                >
+                                    Débloquer les inscriptions
+                                </Button>
+                            ) : (
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    disabled={absentMut.isPending}
+                                    onClick={() => setLockDialogOpen(true)}
+                                >
+                                    Bloquer les inscriptions
+                                </Button>
+                            )
                         ) : null}
                     </div>
                     {feuilleError ? (
@@ -831,7 +835,7 @@ export default function SeanceDetail() {
                     {absentMut.isError ? (
                         <p className="text-sm text-destructive">
                             {absentMut.error?.response?.data?.message ||
-                                "Impossible de mettre à jour l’absence formateur."}
+                                "Impossible de mettre à jour le blocage des inscriptions."}
                         </p>
                     ) : null}
                     {bulkMessage && !sheetOpen ? (
@@ -989,6 +993,44 @@ export default function SeanceDetail() {
                     ) : null}
                 </CardContent>
             </Card>
+
+            <Dialog open={lockDialogOpen} onOpenChange={setLockDialogOpen}>
+                <DialogContent className="sm:max-w-md">
+                    <DialogHeader>
+                        <DialogTitle>Bloquer les inscriptions</DialogTitle>
+                        <DialogDescription>
+                            Plus personne ne pourra s’inscrire sur ce créneau.
+                            {data?.inscriptions?.length
+                                ? ` ${data.inscriptions.length} personne(s) y sont déjà inscrites.`
+                                : ""}
+                        </DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter className="px-0 sm:flex-col sm:items-stretch">
+                        <Button
+                            type="button"
+                            disabled={absentMut.isPending}
+                            onClick={() => lockInscriptions(true)}
+                        >
+                            Bloquer et reporter sur la séance suivante
+                        </Button>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            disabled={absentMut.isPending}
+                            onClick={() => lockInscriptions(false)}
+                        >
+                            Bloquer sans reporter
+                        </Button>
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            onClick={() => setLockDialogOpen(false)}
+                        >
+                            Annuler
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
 
             <Dialog
                 open={slotEditOpen}

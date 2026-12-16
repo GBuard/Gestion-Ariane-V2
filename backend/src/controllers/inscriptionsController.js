@@ -387,6 +387,7 @@ export async function createInscriptionsBulk(req, res) {
         const seances = await Seance.find({
             formationId,
             isArchived: false,
+            trainerAbsent: { $ne: true },
             startDate: { $gte: new Date() },
         })
             .sort({ startDate: 1 })
@@ -433,6 +434,7 @@ export async function createInscriptionsBulk(req, res) {
         const seances = await Seance.find({
             formationId,
             isArchived: false,
+            trainerAbsent: { $ne: true },
         })
             .select("_id")
             .sort({ startDate: 1 })
@@ -480,6 +482,11 @@ export async function createInscriptionsBulk(req, res) {
     const s = await Seance.findById(seanceId);
     if (!s || s.isArchived) {
         return res.status(400).json({ message: "Séance invalide ou archivée" });
+    }
+    if (s.trainerAbsent) {
+        return res.status(400).json({
+            message: "Les inscriptions sont bloquées sur cette séance",
+        });
     }
     if (s.formationId.toString() !== formationId) {
         return res.status(400).json({
@@ -545,6 +552,11 @@ export async function createInscription(req, res) {
         const s = await Seance.findById(seanceId);
         if (!s || s.isArchived) {
             return res.status(400).json({ message: "Séance invalide ou archivée" });
+        }
+        if (s.trainerAbsent) {
+            return res.status(400).json({
+                message: "Les inscriptions sont bloquées sur cette séance",
+            });
         }
         if (s.formationId.toString() !== formationId) {
             return res.status(400).json({

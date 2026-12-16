@@ -780,7 +780,9 @@ function PlacementCard({ placement: p }) {
                             </Badge>
                         ) : null}
                         {p.trainerAbsent ? (
-                            <Badge variant="secondary">Formateur absent</Badge>
+                            <Badge variant="secondary">
+                                Inscriptions bloquées
+                            </Badge>
                         ) : null}
                     </div>
                     <p className="text-muted-foreground">
